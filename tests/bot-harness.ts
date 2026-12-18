@@ -1,11 +1,11 @@
-// End-to-end: real Postgres (trap installed) + mock Fluxer. The bot alerts on a role loss and answers !drift.
+// End-to-end: real Postgres + mock Fluxer. The bot installs the trap, alerts on a role loss, answers !drift.
 // With cross = true the report channel lives in another guild and GUILD_ID picks the watched one.
 import {DATABASE_URL, clearRolesInPlace, putMember, putRole, resetDb, storedRoles} from './db';
 import {botEnv, startMockFluxer} from './mock-fluxer';
 
 export async function runBotHarness({cross}: {cross: boolean}) {
 	const sql = await resetDb();
-	await sql.file(`${import.meta.dir}/../role-loss-trap.sql`);
+	if (cross) await sql.file(`${import.meta.dir}/../role-loss-trap.sql`); // covers the "already installed" path
 	await putRole(sql, '100', '11');
 	await putRole(sql, '100', '12');
 	await putMember(sql, '100', '1', ['11', '12']);

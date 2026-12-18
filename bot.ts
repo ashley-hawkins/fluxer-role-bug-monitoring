@@ -21,6 +21,7 @@
 //   COMMAND                  command word                                              (default !drift)
 //   REPEAT_UNCHANGED         repost an unchanged mismatch set on every run             (default false)
 //   ROLE_LOSS_WINDOW_MINUTES how far back to search the role-loss log and audit log    (default 30)
+//   INSTALL_TRAP             install role-loss-trap.sql at startup when it's missing   (default true)
 //
 // The bot needs to be in the watched guild with View Audit Log (for the audit-log part of role-loss alerts), and
 // able to see and send messages in the report channel, which can be in another guild.
@@ -49,6 +50,7 @@ const config = {
 	command: env('COMMAND', '!drift'),
 	repeatUnchanged: env('REPEAT_UNCHANGED', 'false') === 'true',
 	roleLossWindowMinutes: Number(env('ROLE_LOSS_WINDOW_MINUTES', '30')),
+	installTrap: env('INSTALL_TRAP', 'true') !== 'false',
 };
 assertSnowflake(config.reportChannelId, 'REPORT_CHANNEL_ID');
 if (config.guildId !== null) assertSnowflake(config.guildId, 'GUILD_ID');
@@ -262,9 +264,36 @@ interface RoleLossEntry {
 let trapInstalled: boolean | null = null;
 
 async function checkTrapInstalled(): Promise<boolean> {
-	const rows = await sql`SELECT to_regclass('fluxer_role_loss_log') IS NOT NULL AS present`;
+	const rows = await sql`
+		SELECT to_regclass('fluxer_role_loss_log') IS NOT NULL
+		   AND EXISTS (
+		       SELECT 1 FROM pg_trigger
+		       WHERE tgname = 'fluxer_role_loss_trap' AND tgrelid = to_regclass(${config.kvTable}::text)
+		   ) AS present`;
 	trapInstalled = Boolean(rows[0]?.present);
 	return trapInstalled;
+}
+
+/** Installs role-loss-trap.sql when the trigger or log table is missing. Returns an error message on failure. */
+async function ensureTrap(): Promise<string | null> {
+	if (await checkTrapInstalled()) return null;
+	if (!config.installTrap) return 'INSTALL_TRAP=false and role-loss-trap.sql is not installed.';
+	const script = (await Bun.file(new URL('./role-loss-trap.sql', import.meta.url)).text()).replaceAll(
+		'fluxer_kv',
+		config.kvTable,
+	);
+	try {
+		await sql.begin(async (tx) => {
+			// Adding the trigger briefly locks the KV table; give up rather than queue behind Fluxer's writes.
+			await tx.unsafe(`SET LOCAL lock_timeout = '5s'`);
+			await tx.unsafe(script);
+		});
+	} catch (error) {
+		return `Could not install role-loss-trap.sql: ${(error as Error).message}`;
+	}
+	if (!(await checkTrapInstalled())) return 'role-loss-trap.sql ran but the trigger is still missing.';
+	log(`installed the role-loss trap on ${config.kvTable}`);
+	return null;
 }
 
 function jsonValue(value: unknown): unknown {
@@ -384,7 +413,7 @@ async function investigateRoleLoss(userId: string, previous: Set<string> | undef
 		`__Role-loss log, last ${config.roleLossWindowMinutes} min__`,
 	];
 	if (!installed) {
-		lines.push('fluxer_role_loss_log does not exist. Install role-loss-trap.sql to record which write removed the roles.');
+		lines.push('The role-loss trap is not installed (see the startup warning), so the write that removed the roles was not recorded.');
 	} else if (entries.length === 0) {
 		lines.push(
 			'No logged write removed roles from this member in the window. The row did not change here, so the roles were lost earlier (and the gateway only just caught up), or the read side is off.',
@@ -503,8 +532,13 @@ if (!(await getOrNull<{id: string}>(`/guilds/${guildId}`))) {
 }
 store = new DriftStore(sql, guildId, config.kvTable);
 await refreshRoleNames();
-if (!(await checkTrapInstalled())) {
-	log('fluxer_role_loss_log not found; role-loss alerts will say so until role-loss-trap.sql is installed');
+const trapProblem = await ensureTrap();
+if (trapProblem) {
+	log(trapProblem);
+	await post(
+		config.reportChannelId,
+		`**Role-loss trap not installed.** ${trapProblem.slice(0, 1500)}\nRole-loss alerts can't say which write removed the roles until it is. Install role-loss-trap.sql manually as a user that owns \`${config.kvTable}\`, then restart the bot.`,
+	).catch((error) => log('could not post the trap warning:', error));
 }
 log(`watching guild ${guildId}, reporting to channel ${config.reportChannelId}`);
 

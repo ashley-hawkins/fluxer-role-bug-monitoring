@@ -20,14 +20,21 @@ run `bun install` once to fetch it.
 | `drift.ts` | The drift check shared by the bot and the CLI. |
 | `tests/` | End-to-end harnesses against a throwaway Postgres and a mock Fluxer instance (`tests/mock-fluxer.ts`) that speaks enough of the API and gateway for Fluxer.js. |
 
-## 1. Install the trap
+## 1. The trap
+
+The bot installs `role-loss-trap.sql` at startup when the trigger is missing, as long as its database user owns
+the KV table (Fluxer's own database user does). The install runs in one transaction with a 5 second lock timeout,
+so it gives up rather than stall Fluxer's writes; restart the bot to retry. If it fails, the bot posts a warning to
+the report channel and keeps running without it.
+
+To install it by hand instead (and set `INSTALL_TRAP=false`):
 
 ```sh
 psql "$DATABASE_URL" -f role-loss-trap.sql
 ```
 
 Inspect with `SELECT * FROM fluxer_role_loss_log ORDER BY logged_at DESC;`. Removal commands are at the top of
-the file. If you renamed the KV table from `fluxer_kv`, edit the file first.
+the file. If you renamed the KV table from `fluxer_kv`, edit the file first (the bot substitutes `KV_TABLE` itself).
 
 ## 2. Run the bot
 
@@ -47,6 +54,7 @@ bun bot.ts
 | `COMMAND` | `!drift` | Command word |
 | `REPEAT_UNCHANGED` | `false` | Repost an unchanged mismatch set on every run |
 | `ROLE_LOSS_WINDOW_MINUTES` | `30` | How far back alerts search the role-loss log and audit log |
+| `INSTALL_TRAP` | `true` | Install the trap at startup when it's missing |
 
 The bot needs to be in the watched guild with **View Audit Log**, and able to read and post in the report channel.
 
@@ -84,9 +92,10 @@ Exits 0 when clean, 1 with findings, 2 on bad arguments, 3 when the check itself
 
 ```sh
 docker run -d --rm --name drift-pg -e POSTGRES_PASSWORD=pw -p 55432:5432 postgres:17-alpine
-bun tests/bot-harness.ts         # alerts, manual reports, help
+bun tests/bot-harness.ts         # trap auto-install, alerts, manual reports, help
 bun tests/bot-harness-cross.ts   # report channel in a different guild
 bun tests/sched-harness.ts       # scheduled runs: post once, stay quiet, repost on recurrence, failures
+bun tests/trap-harness.ts        # trap install fails without table ownership: warning posted, bot keeps running
 docker stop drift-pg
 ```
 
