@@ -1,0 +1,16 @@
+{
+  "name": "fluxer-role-bug-monitoring",
+  "private": true,
+  "scripts": {
+    "start": "bun bot.ts",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "typescript": "^7.1.2"
+  },
+  "dependencies": {
+    "@fluxerjs/core": "^3.5.0",
+    "@fluxerjs/rest": "^3.5.0"
+  }
+}
