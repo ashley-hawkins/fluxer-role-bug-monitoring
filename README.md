@@ -10,6 +10,38 @@ write removed the roles.
 Needs [Bun](https://bun.sh). The bot talks to Fluxer through [Fluxer.js](https://fluxer.js.org) (`@fluxerjs/core`);
 run `bun install` once to fetch it.
 
+## Quickstart
+
+1. **Create a bot.** Create an application in Fluxer's application settings and copy its bot token
+   (`<application_id>.<secret>`, shown once).
+2. **Add it to your guild.** While logged in as someone with Manage Guild, open:
+
+   ```
+   https://your-host/oauth2/authorize?client_id=<application_id>&scope=bot&permissions=68736&guild_id=<guild id>
+   ```
+
+   `68736` is View Channels, Send Messages, Read Message History and View Audit Log. If this URL 404s, use the
+   invite option on the application's settings page. Make sure the bot can read and post in the report channel.
+3. **Find the database URL** Fluxer itself uses (its config or environment). That user owns `fluxer_kv`, which lets
+   the bot install the role-loss trap.
+4. **Run it:**
+
+   ```sh
+   bun install
+   FLUXER_API=https://your-host/api/v1 \
+   FLUXER_BOT_TOKEN='<application_id>.<secret>' \
+   DATABASE_URL='postgres://fluxer:…@db-host:5432/fluxer' \
+   REPORT_CHANNEL_ID=<channel id> \
+   bun bot.ts
+   ```
+
+   Add `GUILD_ID=<id>` if the report channel is in a different guild from the one to watch (the bot must be in
+   both).
+5. **Check it works.** The terminal should show `watching guild …` and `ready as …`, and `installed the role-loss
+   trap` on the first run. Type `!drift` in the report channel; it replies even when there's nothing to report.
+
+To keep it running, see [Keeping it running](#keeping-it-running).
+
 ## Files
 
 | File | What it is |
@@ -66,6 +98,31 @@ Behaviour:
 - When a member update leaves someone with no roles, it posts their previous roles, their Postgres row now, the
   matching `fluxer_role_loss_log` entries with a plain reading of each, and any matching audit-log entries.
 - Mentions are rendered without pinging anyone.
+
+### Keeping it running
+
+It's a long-lived process. For a quick trial, `tmux` or `screen` is fine. For a permanent setup, a systemd unit:
+
+```ini
+# /etc/systemd/system/fluxer-role-monitor.service
+[Unit]
+Description=Fluxer role drift monitor
+After=network-online.target
+
+[Service]
+WorkingDirectory=/path/to/fluxer-role-bug-monitoring
+EnvironmentFile=/etc/fluxer-role-monitor.env
+ExecStart=/path/to/bun bot.ts
+Restart=on-failure
+User=<your user>
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Put the environment variables in `/etc/fluxer-role-monitor.env`, one `KEY=value` per line, and make it readable
+only by that user, since it holds the bot token and database password. Use `which bun` for the `ExecStart` path,
+then run `sudo systemctl enable --now fluxer-role-monitor`.
 
 ## 3. One-off check
 
