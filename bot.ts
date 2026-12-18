@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Fluxer bot that watches one guild for role drift between the gateway's in-memory member copy and Postgres.
-// It talks to Fluxer through Fluxer.js (@fluxerjs/core); the Postgres side uses Bun's built-in client.
+// It talks to Fluxer through Fluxer.js (@fluxerjs/core) and to Postgres through postgres.js, and runs on Bun or Deno.
 //
 // - Every CHECK_INTERVAL_MINUTES it runs the drift check (drift.ts) and posts to REPORT_CHANNEL_ID when it finds
 //   mismatches. Clean runs post nothing. A mismatch set identical to the last one posted is not repeated unless
@@ -26,9 +26,13 @@
 // The bot needs to be in the watched guild with View Audit Log (for the audit-log part of role-loss alerts), and
 // able to see and send messages in the report channel, which can be in another guild.
 
+import {readFile} from 'node:fs/promises';
+import process from 'node:process';
+import {setTimeout as sleep} from 'node:timers/promises';
+import {fileURLToPath} from 'node:url';
 import {Client, Events} from '@fluxerjs/core';
-import {SQL} from 'bun';
-import {assertIdentifier, assertSnowflake, DriftStore, errorStatus, type Finding, runDriftCheck} from './drift';
+import postgres from 'postgres';
+import {assertIdentifier, assertSnowflake, DriftStore, errorStatus, type Finding, runDriftCheck} from './drift.ts';
 
 function env(name: string, fallback?: string): string {
 	const value = process.env[name] ?? fallback;
@@ -70,7 +74,7 @@ const client = new Client({
 });
 // Set before login so the startup checks below can use REST.
 const rest = client.rest.setToken(config.token);
-const sql = new SQL(config.databaseUrl);
+const sql = postgres(config.databaseUrl, {onnotice: () => {}});
 
 const log = (...parts: Array<unknown>) => console.log(new Date().toISOString(), ...parts);
 
@@ -278,7 +282,7 @@ async function checkTrapInstalled(): Promise<boolean> {
 async function ensureTrap(): Promise<string | null> {
 	if (await checkTrapInstalled()) return null;
 	if (!config.installTrap) return 'INSTALL_TRAP=false and role-loss-trap.sql is not installed.';
-	const script = (await Bun.file(new URL('./role-loss-trap.sql', import.meta.url)).text()).replaceAll(
+	const script = (await readFile(fileURLToPath(import.meta.resolve('./role-loss-trap.sql')), 'utf8')).replaceAll(
 		'fluxer_kv',
 		config.kvTable,
 	);
@@ -286,7 +290,7 @@ async function ensureTrap(): Promise<string | null> {
 		await sql.begin(async (tx) => {
 			// Adding the trigger briefly locks the KV table; give up rather than queue behind Fluxer's writes.
 			await tx.unsafe(`SET LOCAL lock_timeout = '5s'`);
-			await tx.unsafe(script);
+			await tx.unsafe(script).simple();
 		});
 	} catch (error) {
 		return `Could not install role-loss-trap.sql: ${(error as Error).message}`;
@@ -381,7 +385,7 @@ async function investigateRoleLoss(userId: string, previous: Set<string> | undef
 	const last = recentAlerts.get(userId);
 	if (last && Date.now() - last < 60_000) return;
 	// The audit entry for a role change is written after the update is broadcast; give it a moment.
-	await Bun.sleep(2000);
+	await sleep(2000);
 	const windowStart = Date.now() - config.roleLossWindowMinutes * 60_000;
 
 	let entries: Array<RoleLossEntry> = [];
@@ -395,7 +399,7 @@ async function investigateRoleLoss(userId: string, previous: Set<string> | undef
 			WHERE guild_id = ${guildId} AND user_id = ${userId}
 			  AND logged_at > now() - make_interval(mins => ${config.roleLossWindowMinutes})
 			ORDER BY logged_at DESC
-			LIMIT 10`) as Array<RoleLossEntry>;
+			LIMIT 10`) as unknown as Array<RoleLossEntry>;
 	}
 	// A member with no roles changing their nickname also sends an update; only alert when they had roles before or
 	// the trap saw something.
@@ -552,7 +556,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
 		log(`${signal}, shutting down`);
 		clearInterval(timer);
 		await client.destroy();
-		await sql.close();
+		await sql.end();
 		process.exit(0);
 	});
 }

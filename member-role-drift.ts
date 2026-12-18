@@ -2,7 +2,7 @@
 // One-off CLI for the drift check in drift.ts.
 //
 // Usage:
-//   bun member-role-drift.ts \
+//   bun member-role-drift.ts \           # or: deno run -A member-role-drift.ts
 //     --db postgres://user:pass@host:5432/fluxer \
 //     --api https://chat.example.com/api/v1 \
 //     --token <bot token>                 # without the "Bot " prefix
@@ -14,9 +14,10 @@
 //
 // Exits 0 when nothing was found, 1 when there are findings, 2 on bad arguments, 3 when the check itself failed.
 
-import {SQL} from 'bun';
+import process from 'node:process';
 import {parseArgs} from 'node:util';
-import {assertIdentifier, assertSnowflake, createRest, runDriftCheck} from './drift';
+import postgres from 'postgres';
+import {assertIdentifier, assertSnowflake, createRest, runDriftCheck} from './drift.ts';
 
 const {values: args} = parseArgs({
 	options: {
@@ -42,7 +43,7 @@ try {
 	process.exit(2);
 }
 
-const sql = new SQL(args.db!);
+const sql = postgres(args.db!, {onnotice: () => {}});
 let result: Awaited<ReturnType<typeof runDriftCheck>>;
 try {
 	result = await runDriftCheck({
@@ -57,7 +58,7 @@ try {
 	console.error(`Drift check failed: ${(error as Error).message}`);
 	process.exit(3);
 } finally {
-	await sql.close();
+	await sql.end();
 }
 const {summary, findings} = result;
 

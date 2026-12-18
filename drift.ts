@@ -8,10 +8,10 @@
 // Mismatches are re-read from the DB before being reported so a role edit during the run isn't flagged.
 
 import {FluxerAPIError, HTTPError, REST} from '@fluxerjs/rest';
-import type {SQL} from 'bun';
+import type {Sql} from 'postgres';
 
 export interface DriftOptions {
-	sql: SQL;
+	sql: Sql;
 	rest: REST;
 	guildId: string;
 	kvTable?: string;
@@ -109,7 +109,14 @@ function jsonObject(value: unknown): Record<string, unknown> {
 	return (typeof value === 'string' ? JSON.parse(value) : value) as Record<string, unknown>;
 }
 
-function toDbMember(row: {row_key?: string; row_data: unknown; updated_at: Date; expires_at: Date | null}): DbMember {
+interface StoredRow {
+	row_key: string;
+	row_data: unknown;
+	updated_at: Date;
+	expires_at: Date | null;
+}
+
+function toDbMember(row: StoredRow): DbMember {
 	const data = jsonObject(row.row_data);
 	return {
 		userId: decodeId(data.user_id),
@@ -181,7 +188,7 @@ export class DriftStore {
 	private static readonly RANGE = `row_key COLLATE "C" >= $1 AND row_key COLLATE "C" < $2`;
 
 	constructor(
-		private readonly sql: SQL,
+		private readonly sql: Sql,
 		private readonly guildId: string,
 		kvTable = 'fluxer_kv',
 	) {
@@ -194,7 +201,7 @@ export class DriftStore {
 	}
 
 	async members(): Promise<{live: Map<string, DbMember>; expired: Array<DbMember>}> {
-		const rows = await this.sql.unsafe(
+		const rows = await this.sql.unsafe<Array<StoredRow>>(
 			`SELECT row_key, row_data, updated_at, expires_at FROM ${this.kvTable}
 			 WHERE table_name = 'guild_members' AND ${DriftStore.RANGE}`,
 			[this.lower, this.upper],
@@ -212,19 +219,19 @@ export class DriftStore {
 	async member(userId: string): Promise<DbMember | null> {
 		assertSnowflake(userId, 'user id');
 		const rowKey = `${this.lower}${JSON.stringify({__fluxer_type: 'bigint', value: userId})}`;
-		const rows = await this.sql.unsafe(
+		const rows = await this.sql.unsafe<Array<StoredRow>>(
 			`SELECT row_key, row_data, updated_at, expires_at FROM ${this.kvTable}
 			 WHERE table_name = 'guild_members' AND row_key = $1 AND (expires_at IS NULL OR expires_at > now())`,
 			[rowKey],
 		);
-		return rows.length === 0 ? null : toDbMember(rows[0]);
+		return rows[0] ? toDbMember(rows[0]) : null;
 	}
 
 	// Rows whose row_data says they belong to this guild but whose row_key isn't the canonical bigint encoding.
 	// The Postgres KV store keys rows by the JSON encoding of the bound values, so a write that bound guild_id/user_id
 	// as a string or number (instead of a bigint) lands in a separate row that Cassandra would have merged.
 	async nonCanonicalMembers(): Promise<Array<DbMember>> {
-		const rows = await this.sql.unsafe(
+		const rows = await this.sql.unsafe<Array<StoredRow>>(
 			`SELECT row_key, row_data, updated_at, expires_at FROM ${this.kvTable}
 			 WHERE table_name = 'guild_members' AND NOT (${DriftStore.RANGE})
 			   AND (row_data -> 'guild_id' ->> 'value' = $3 OR row_data ->> 'guild_id' = $3)`,
@@ -234,12 +241,12 @@ export class DriftStore {
 	}
 
 	async roleIds(): Promise<Set<string>> {
-		const rows = await this.sql.unsafe(
+		const rows = await this.sql.unsafe<Array<{row_data: unknown}>>(
 			`SELECT row_data FROM ${this.kvTable}
 			 WHERE table_name = 'guild_roles' AND ${DriftStore.RANGE} AND (expires_at IS NULL OR expires_at > now())`,
 			[this.lower, this.upper],
 		);
-		return new Set(rows.map((row: {row_data: unknown}) => decodeId(jsonObject(row.row_data).role_id)));
+		return new Set(rows.map((row) => decodeId(jsonObject(row.row_data).role_id)));
 	}
 }
 

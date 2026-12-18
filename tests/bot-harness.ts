@@ -1,7 +1,7 @@
 // End-to-end: real Postgres + mock Fluxer. The bot installs the trap, alerts on a role loss, answers !drift.
 // With cross = true the report channel lives in another guild and GUILD_ID picks the watched one.
-import {DATABASE_URL, clearRolesInPlace, putMember, putRole, resetDb, storedRoles} from './db';
-import {botEnv, startMockFluxer} from './mock-fluxer';
+import {DATABASE_URL, clearRolesInPlace, putMember, putRole, resetDb, storedRoles} from './db.ts';
+import {botCommand, botEnv, startMockFluxer} from './mock-fluxer.ts';
 
 export async function runBotHarness({cross}: {cross: boolean}) {
 	const sql = await resetDb();
@@ -32,7 +32,7 @@ export async function runBotHarness({cross}: {cross: boolean}) {
 		},
 	});
 
-	const bot = Bun.spawn(['bun', `${import.meta.dir}/../bot.ts`], {
+	const bot = Bun.spawn(botCommand(), {
 		env: botEnv({REPORT_CHANNEL_ID: reportChannel, ...(cross ? {GUILD_ID: '100'} : {}), DATABASE_URL}),
 		stdout: 'inherit',
 		stderr: 'inherit',

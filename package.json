@@ -7,10 +7,12 @@
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
-    "typescript": "^7.1.2"
+    "@types/node": "22",
+    "typescript": "^7.0.2"
   },
   "dependencies": {
     "@fluxerjs/core": "^3.5.0",
-    "@fluxerjs/rest": "^3.5.0"
+    "@fluxerjs/rest": "^3.5.0",
+    "postgres": "^4.3.0"
   }
 }

@@ -1,7 +1,7 @@
 // Scheduled runs: post on new findings, stay quiet when unchanged or clean, post again on recurrence, and post an
 // API failure once.
-import {DATABASE_URL, putMember, putRole, resetDb} from './db';
-import {botEnv, startMockFluxer} from './mock-fluxer';
+import {DATABASE_URL, putMember, putRole, resetDb} from './db.ts';
+import {botCommand, botEnv, startMockFluxer} from './mock-fluxer.ts';
 
 const sql = await resetDb();
 await putRole(sql, '100', '11');
@@ -24,7 +24,7 @@ const mock = startMockFluxer({
 	},
 });
 
-const bot = Bun.spawn(['bun', `${import.meta.dir}/../bot.ts`], {
+const bot = Bun.spawn(botCommand(), {
 	env: botEnv({REPORT_CHANNEL_ID: '500', CHECK_INTERVAL_MINUTES: '0.05', DATABASE_URL}),
 	stdout: 'ignore',
 	stderr: 'inherit',

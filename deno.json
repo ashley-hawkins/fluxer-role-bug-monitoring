@@ -1,0 +1,15 @@
+{
+  "nodeModulesDir": "manual",
+  "compilerOptions": {
+    "lib": ["deno.window"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true
+  },
+  "tasks": {
+    "start": "deno run --allow-net --allow-env --allow-read bot.ts",
+    "drift": "deno run --allow-net --allow-env --allow-read member-role-drift.ts",
+    "check": "deno check bot.ts member-role-drift.ts"
+  },
+  "exclude": ["tests/"]
+}

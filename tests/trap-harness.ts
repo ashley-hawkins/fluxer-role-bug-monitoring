@@ -1,7 +1,7 @@
 // The bot connects as a Postgres user that can read fluxer_kv but doesn't own it, so installing the trap fails.
 // Expect: the bot keeps running and posts one warning to the report channel.
-import {resetDb} from './db';
-import {botEnv, startMockFluxer} from './mock-fluxer';
+import {resetDb} from './db.ts';
+import {botCommand, botEnv, startMockFluxer} from './mock-fluxer.ts';
 
 const admin = await resetDb();
 await admin.unsafe(`
@@ -17,7 +17,7 @@ const mock = startMockFluxer({
 	},
 });
 
-const bot = Bun.spawn(['bun', `${import.meta.dir}/../bot.ts`], {
+const bot = Bun.spawn(botCommand(), {
 	env: botEnv({REPORT_CHANNEL_ID: '500', DATABASE_URL: 'postgres://reader:pw@127.0.0.1:55432/postgres'}),
 	stdout: 'inherit',
 	stderr: 'inherit',

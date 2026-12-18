@@ -185,3 +185,9 @@ export function botEnv(extra: Record<string, string>): Record<string, string | u
 		...extra,
 	};
 }
+
+/** Command that starts the bot: Bun by default, Deno with BOT_RUNTIME=deno. */
+export function botCommand(): Array<string> {
+	const bot = `${import.meta.dir}/../bot.ts`;
+	return process.env.BOT_RUNTIME === 'deno' ? ['deno', 'run', '--allow-net', '--allow-env', '--allow-read', bot] : ['bun', bot];
+}

@@ -7,8 +7,12 @@ member's roles vanish from Postgres without the gateway being told, the gateway 
 something refreshes it (a role change, a rejoin, a gateway restart). These tools catch that drift and record which
 write removed the roles.
 
-Needs [Bun](https://bun.sh). The bot talks to Fluxer through [Fluxer.js](https://fluxer.js.org) (`@fluxerjs/core`);
-run `bun install` once to fetch it.
+Runs on [Bun](https://bun.sh) or [Deno](https://deno.com) 2.9+ (older Deno lacks the zstd support Fluxer.js's HTTP
+client needs). The bot talks to Fluxer through [Fluxer.js](https://fluxer.js.org) (`@fluxerjs/core`) and to Postgres
+through [postgres.js](https://github.com/porsager/postgres). Run `bun install` or `deno install` once to fetch them.
+
+With Deno, replace `bun bot.ts` below with `deno task start` and `bun member-role-drift.ts` with `deno task drift`
+(both run with `--allow-net --allow-env --allow-read`).
 
 ## Quickstart
 
@@ -113,6 +117,7 @@ After=network-online.target
 WorkingDirectory=/path/to/fluxer-role-bug-monitoring
 EnvironmentFile=/etc/fluxer-role-monitor.env
 ExecStart=/path/to/bun bot.ts
+# or: ExecStart=/path/to/deno task start
 Restart=on-failure
 User=<your user>
 
@@ -156,4 +161,6 @@ bun tests/trap-harness.ts        # trap install fails without table ownership: w
 docker stop drift-pg
 ```
 
-The harnesses use ports 55432 (Postgres) and 55433 (mock Fluxer). `bun run check` type-checks everything.
+The harnesses use ports 55432 (Postgres) and 55433 (mock Fluxer). They are Bun scripts; prefix one with
+`BOT_RUNTIME=deno` to run the bot under Deno instead. `bun run check` type-checks everything; `deno task check`
+type-checks the bot and CLI under Deno.
